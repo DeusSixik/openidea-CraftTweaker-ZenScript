@@ -1,0 +1,230 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Choose an item</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      input {
+        margin: 8px;
+        padding: 5px 8px;
+        border: 1px solid var(--openidea-border);
+        border-radius: 4px;
+        outline: none;
+        background: var(--openidea-bg-input);
+        color: var(--openidea-fg);
+        font: inherit;
+      }
+      input:focus {
+        border-color: var(--openidea-accent);
+      }
+      #list {
+        position: relative;
+        flex: 1;
+        overflow-y: auto;
+      }
+      #grid {
+        position: relative;
+      }
+      .item {
+        position: absolute;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 48px;
+        height: 48px;
+        border-radius: 4px;
+        color: var(--openidea-fg-muted);
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .item:hover {
+        background: var(--openidea-bg-hover);
+      }
+      .item.selected {
+        background: var(--openidea-bg-selected);
+      }
+      .item img {
+        width: 32px;
+        height: 32px;
+        image-rendering: pixelated;
+      }
+      #status {
+        padding: 6px 10px;
+        border-top: 1px solid var(--openidea-border);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #status span {
+        color: var(--openidea-fg-muted);
+      }
+    </style>
+  </head>
+  <body>
+    <input id="search" autofocus spellcheck="false" placeholder="Name, ID or @mod" aria-label="Search" />
+    <div id="list"><div id="grid" role="listbox" aria-label="Items"></div></div>
+    <div id="status"></div>
+    <script>
+      const CELL = 48;
+      const search = document.getElementById("search");
+      const list = document.getElementById("list");
+      const grid = document.getElementById("grid");
+      const status = document.getElementById("status");
+
+      let path = "";
+      // [id, name, both in lower case]
+      let items = [];
+      let found = [];
+      let selected = 0;
+      let hasIcons = true;
+      // Id → Base64, or null if there is no icon.
+      const icons = new Map();
+      let isReady = false;
+
+      const post = (message) => window.openidea.postMessage(JSON.stringify(message));
+      const columns = () => Math.max(1, Math.floor(list.clientWidth / CELL));
+
+      /** The items with every word of the query. */
+      function filter() {
+        const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+        found = items.filter(([id, , text]) =>
+          words.every((word) => (word[0] === "@" ? id.split(":")[0].includes(word.slice(1)) : text.includes(word))),
+        );
+        if (words.length === 1) {
+          const rank = ([id, name]) => {
+            const short = id.slice(id.indexOf(":") + 1);
+            if (short === words[0] || id === words[0]) return 0;
+            return short.startsWith(words[0]) || name.toLowerCase().startsWith(words[0]) ? 1 : 2;
+          };
+          found = found.map((item) => [rank(item), item]).sort((a, b) => a[0] - b[0]).map(([, item]) => item);
+        }
+        selected = 0;
+        list.scrollTop = 0;
+        draw();
+      }
+
+      function draw() {
+        const perRow = columns();
+        grid.style.height = `${Math.ceil(found.length / perRow) * CELL}px`;
+        const first = Math.floor(list.scrollTop / CELL) * perRow;
+        const last = Math.min(found.length, first + (Math.ceil(list.clientHeight / CELL) + 1) * perRow);
+        const missing = [];
+        const cells = [];
+        for (let i = first; i < last; i++) {
+          const [id, name] = found[i];
+          const cell = document.createElement("div");
+          cell.className = i === selected ? "item selected" : "item";
+          cell.setAttribute("role", "option");
+          cell.setAttribute("aria-selected", i === selected);
+          cell.style.left = `${(i % perRow) * CELL}px`;
+          cell.style.top = `${Math.floor(i / perRow) * CELL}px`;
+          cell.title = name ? `${name}\n${id}` : id;
+          cell.dataset.index = i;
+          const png = icons.get(id);
+          if (png) {
+            const image = document.createElement("img");
+            image.src = `data:image/png;base64,${png}`;
+            image.alt = name || id;
+            cell.append(image);
+          } else {
+            cell.textContent = (name || id.slice(id.indexOf(":") + 1)).slice(0, 5);
+            if (png === undefined) missing.push(id);
+          }
+          cells.push(cell);
+        }
+        grid.replaceChildren(...cells);
+        drawStatus();
+        if (missing.length && hasIcons) {
+          // Asked for only once.
+          for (const id of missing) icons.set(id, null);
+          post({ type: "icons", path, ids: missing });
+        }
+      }
+
+      function drawStatus() {
+        const item = found[selected];
+        const hint = document.createElement("span");
+        if (item) {
+          hint.textContent = `  ${item[0]}`;
+          status.replaceChildren(item[1] || item[0], item[1] ? hint : "");
+        } else if (isReady) {
+          status.textContent = items.length
+            ? "Nothing found"
+            : "No items. Install the CraftTweaker Probe mod and open a world.";
+        }
+        if (item && !hasIcons) {
+          const note = document.createElement("span");
+          note.textContent = "  (no icons: join a world with CraftTweaker Probe 1.1.0)";
+          status.append(note);
+        }
+      }
+
+      function move(index) {
+        selected = Math.max(0, Math.min(found.length - 1, index));
+        const top = Math.floor(selected / columns()) * CELL;
+        if (top < list.scrollTop) list.scrollTop = top;
+        else if (top + CELL > list.scrollTop + list.clientHeight) list.scrollTop = top + CELL - list.clientHeight;
+        draw();
+      }
+
+      function choose(index) {
+        if (!found[index]) return;
+        post({ type: "select", id: found[index][0] });
+        window.openidea.dialog.close();
+      }
+
+      search.addEventListener("input", filter);
+      search.addEventListener("keydown", (event) => {
+        const page = Math.max(1, Math.floor(list.clientHeight / CELL)) * columns();
+        const steps = {
+          ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns(), ArrowDown: columns(), PageUp: -page, PageDown: page,
+        };
+        if (event.key === "Enter") choose(selected);
+        else if (event.key in steps) move(selected + steps[event.key]);
+        else return;
+        event.preventDefault();
+      });
+      grid.addEventListener("click", (event) => {
+        const cell = event.target.closest(".item");
+        if (cell) choose(Number(cell.dataset.index));
+      });
+      grid.addEventListener("mouseover", (event) => {
+        const cell = event.target.closest(".item");
+        if (!cell || Number(cell.dataset.index) === selected) return;
+        grid.querySelector(".selected")?.classList.remove("selected");
+        cell.classList.add("selected");
+        selected = Number(cell.dataset.index);
+        drawStatus();
+      });
+      list.addEventListener("scroll", draw);
+      addEventListener("resize", draw);
+
+      window.openidea.onMessage((text) => {
+        const message = JSON.parse(text);
+        if (message.type === "items") {
+          ({ path, hasIcons } = message);
+          items = message.items.map(([id, name]) => [id, name, `${id} ${name}`.toLowerCase()]);
+          isReady = true;
+          filter();
+          const current = found.findIndex(([id]) => id === message.current);
+          if (current > 0) move(current);
+        } else if (message.type === "icons") {
+          for (const [id, png] of Object.entries(message.icons)) icons.set(id, png);
+          draw();
+        }
+      });
+      post({ type: "ready" });
+    </script>
+  </body>
+</html>

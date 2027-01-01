@@ -1,0 +1,6 @@
+id = "zenscript"
+name = "ZenScript"
+extensions = ["zs"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
+indent = { tab-size = 4, insert-spaces = true }

@@ -1,0 +1,338 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Item icons</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      button {
+        position: absolute;
+        padding: 0;
+        border: 0;
+        border-radius: 3px;
+        background: none;
+        color: var(--openidea-fg-muted);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--openidea-bg-hover);
+        z-index: 1;
+      }
+      img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      // Draws the icon of every <item:…> and <block:…> at the height of its line. A click asks the plugin to open the
+      // chooser.
+      const { editor } = window.openidea;
+      const DEFAULT_LINE = 22;
+      // The row with the number of usages above a declaration grows with the font.
+      const DEFAULT_LENS = 17;
+      const MIN_LENS = 15.5;
+      const MAX_LENS = 24;
+      const MARGIN = 6;
+
+      let target = null;
+      let viewport = null;
+      let marks = [];
+      let lenses = [];
+      let folds = [];
+      // The rows of every line if long lines are wrapped.
+      let wrapped = null;
+      // Id → Base64, or null if there is no icon.
+      let icons = new Map();
+      let scanTimer = 0;
+      let queued = false;
+      // The panel is told only which lines are at the edges of the editor. Everything else about heights is found out
+      // by comparing the edges while the editor scrolls.
+      let lineHeights = [];
+      let lensHeights = [];
+      // Line of a declaration → whether there is a row of usages above it.
+      let known = new Map();
+
+      const post = (message) => window.openidea.postMessage(JSON.stringify(message));
+
+      const isHidden = (line) => folds.some((fold) => line > fold.fromLine && line <= fold.toLine);
+
+      const rowsOf = (line) => (isHidden(line) ? 0 : (wrapped?.[line] ?? 1));
+      const median = (values) => [...values].sort((a, b) => a - b)[values.length >> 1];
+      const lineHeight = () => (lineHeights.length ? median(lineHeights) : guessLineHeight());
+      const lensHeight = () => (lensHeights.length ? median(lensHeights) : DEFAULT_LENS);
+
+      function remember(list, value) {
+        list.push(value);
+        if (list.length > 30) list.shift();
+      }
+
+      /** Rows between two fractional lines, and the declarations with the part of each that is there. */
+      function between(from, to) {
+        let rows = 0;
+        const parts = [];
+        for (let line = Math.floor(from); line < to; line++) {
+          const part = Math.min(to, line + 1) - Math.max(from, line);
+          rows += part * rowsOf(line);
+          const lens = lenses.find((other) => other.line === line);
+          if (lens && !isHidden(line)) parts.push({ ...lens, part });
+        }
+        return { rows, parts };
+      }
+
+      /** The height of a line before anything was scrolled: a whole number that fills the editor. */
+      function guessLineHeight() {
+        if (!viewport || isPastEnd(viewport)) return DEFAULT_LINE;
+        const { rows, parts } = between(viewport.firstLine, viewport.lastLine);
+        const usages = parts.filter(({ likely }) => likely).reduce((sum, { part }) => sum + part, 0);
+        const miss = (height) => Math.abs(viewport.clientHeight - rows * height - usages * DEFAULT_LENS);
+        // A few rows of usages more or less than usual.
+        if (miss(DEFAULT_LINE) < 2.5 * DEFAULT_LENS) return DEFAULT_LINE;
+        const heights = Array.from({ length: 50 }, (_, i) => 12 + i);
+        return heights.reduce((best, height) => (miss(height) < miss(best) ? height : best));
+      }
+
+      /** Whether there is a row of usages above the line, as far as the lines seen before tell. */
+      function expects({ line, likely }) {
+        if (known.has(line)) return known.get(line);
+        const seen = lenses.filter((lens) => lens.likely && known.has(lens.line));
+        // They can be turned off in the settings.
+        return likely && (!seen.length || seen.some((lens) => known.get(lens.line)));
+      }
+
+      /** The rows of usages that explain the distance between two lines best, as a map like `known`. */
+      function solve({ rows, parts }, distance) {
+        // The distance does not tell apart more of them, so that the usual ones are taken for the rest.
+        const open = parts.filter(({ line }) => !known.has(line)).slice(0, 12);
+        const isOpen = new Set(open.map(({ line }) => line));
+        const fixed = parts.filter(({ line }) => !isOpen.has(line));
+        const base = fixed.filter(expects).reduce((sum, { part }) => sum + part, 0);
+        const extra = distance - rows * lineHeight();
+        let best = { error: Infinity, cost: Infinity };
+        let second = Infinity;
+        const usual = open.map(expects);
+        for (let bits = 0; bits < 1 << open.length; bits++) {
+          let sum = base;
+          let unusual = 0;
+          open.forEach(({ part }, i) => {
+            const isShown = !!(bits & (1 << i));
+            if (isShown) sum += part;
+            if (isShown !== usual[i]) unusual++;
+          });
+          const exact = Math.abs(extra - sum * lensHeight());
+          const loose = Math.max(0, sum * MIN_LENS - extra, extra - sum * MAX_LENS);
+          const error = lensHeights.length ? exact : loose;
+          const cost = error + unusual * 0.3 + exact * 0.01;
+          if (cost < best.cost) {
+            second = Math.min(second, best.error);
+            best = { error, cost, bits, sum };
+          } else {
+            second = Math.min(second, error);
+          }
+        }
+        const rowsOfUsages = new Map(parts.map((lens) => [lens.line, expects(lens)]));
+        open.forEach(({ line }, i) => rowsOfUsages.set(line, !!(best.bits & (1 << i))));
+        return { shown: rowsOfUsages, open, error: best.error, isSure: best.error < 1 && second > 3, extra, sum: best.sum };
+      }
+
+      /** Learns from a distance that the edge of the editor has passed. */
+      function learn(from, to, distance) {
+        if (from > to) [from, to, distance] = [to, from, -distance];
+        if (to - from < 0.05 || to - from > 12) return;
+        const segment = between(from, to);
+        if (!segment.parts.length) {
+          if (segment.rows > 0.3) remember(lineHeights, distance / segment.rows);
+          return;
+        }
+        if (!lineHeights.length) return;
+        const found = solve(segment, distance);
+        if (!found.isSure) return;
+        for (const { line, part } of found.open) if (part > 0.2) known.set(line, found.shown.get(line));
+        if (found.sum > 0.5) remember(lensHeights, found.extra / found.sum);
+      }
+
+      const isPastEnd = (view) => view.lastLine >= view.lineCount;
+
+      function scrolled(next) {
+        const last = viewport;
+        viewport = next;
+        // Anything else than scrolling moves the lines themselves.
+        const isSame =
+          last && last.scrollHeight === next.scrollHeight && last.lineCount === next.lineCount &&
+          last.clientHeight === next.clientHeight;
+        if (!isSame) return;
+        const distance = next.scrollTop - last.scrollTop;
+        // The first line has a margin above it.
+        if (last.firstLine > 0 && next.firstLine > 0) learn(last.firstLine, next.firstLine, distance);
+        if (!isPastEnd(last) && !isPastEnd(next)) learn(last.lastLine, next.lastLine, distance);
+      }
+
+      /** The distance from the upper edge to the middle of the first row of every visible line. */
+      function middles() {
+        const { firstLine, lastLine, clientHeight } = viewport;
+        const segment = between(firstLine, lastLine);
+        const isEnd = isPastEnd(viewport);
+        const rest = viewport.scrollHeight - viewport.scrollTop;
+        let { shown, error } = solve(segment, isEnd ? rest : clientHeight);
+        if (isEnd) {
+          // The height of the text is not known if there is empty space below it.
+          if (error > 6 || viewport.scrollHeight <= clientHeight) {
+            shown = new Map(segment.parts.map((lens) => [lens.line, expects(lens)]));
+          }
+        } else if (error > 4 && known.size) {
+          // The rows of usages have been turned on or off.
+          known = new Map();
+          ({ shown } = solve(segment, clientHeight));
+        }
+        const result = new Map();
+        const start = Math.floor(firstLine);
+        let bottom = 0;
+        for (let line = start; line <= Math.min(lastLine, viewport.lineCount - 1); line++) {
+          const text = rowsOf(line) * lineHeight();
+          const height = text + (shown.get(line) ? lensHeight() : 0);
+          if (line === start) bottom = -(firstLine - start) * height;
+          bottom += height;
+          result.set(line, bottom - text + lineHeight() / 2);
+        }
+        return result;
+      }
+
+      function redraw() {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => {
+          queued = false;
+          draw();
+        });
+      }
+
+      function draw() {
+        const children = [];
+        const missing = [];
+        if (target && viewport) {
+          const middle = middles();
+          const size = Math.min(20, Math.floor(lineHeight()));
+          const width = document.body.clientWidth - 2 * MARGIN;
+          const lines = new Map();
+          for (const mark of marks) {
+            if (!middle.has(mark.line) || isHidden(mark.line)) continue;
+            if (!lines.has(mark.line)) lines.set(mark.line, []);
+            lines.get(mark.line).push(mark);
+          }
+          for (const [line, list] of lines) {
+            const top = middle.get(line) - size / 2;
+            // Icons of a long recipe overlap rather than leave the panel.
+            const step = Math.min(size + 2, list.length > 1 ? (width - size) / (list.length - 1) : size);
+            list.forEach((mark, i) => {
+              const button = document.createElement("button");
+              button.style.cssText =
+                `left:${MARGIN + i * step}px;top:${top}px;width:${size}px;height:${size}px`;
+              button.title = `${mark.name ? `${mark.name}\n` : ""}<${mark.kind}:${mark.id}>\nClick to choose another one`;
+              button.setAttribute("aria-label", button.title);
+              const png = icons.get(mark.id);
+              if (png) {
+                const image = document.createElement("img");
+                image.src = `data:image/png;base64,${png}`;
+                image.alt = "";
+                button.append(image);
+              } else {
+                button.textContent = "?";
+                if (png === undefined) missing.push(mark.id);
+              }
+              button.addEventListener("click", () =>
+                post({ type: "choose", path: target.path, line: mark.line, from: mark.from, to: mark.to }),
+              );
+              children.push(button);
+            });
+          }
+        }
+        document.body.replaceChildren(...children);
+        if (missing.length) {
+          const ids = [...new Set(missing)];
+          // Asked for only once.
+          for (const id of ids) icons.set(id, null);
+          post({ type: "icons", path: target.path, ids });
+        }
+      }
+
+      async function readLayout() {
+        folds = await editor.folded();
+        wrapped = null;
+        for (let from = 0; from < (target?.lineCount ?? 0); from += 2000) {
+          const rows = await editor.wrapped(from, from + 2000);
+          if (!rows) break;
+          wrapped = [...(wrapped ?? []), ...rows];
+        }
+      }
+
+      async function scan() {
+        const path = target?.path;
+        if (target?.language !== "zenscript") return;
+        const { text } = await editor.document.get();
+        if (target?.path === path) post({ type: "scan", path, text });
+      }
+
+      async function retarget(next) {
+        const isSame = next?.path === target?.path;
+        target = next;
+        if (!isSame) {
+          marks = [];
+          lenses = [];
+          icons = new Map();
+          known = new Map();
+        }
+        if (target) {
+          viewport = await editor.viewport();
+          await readLayout();
+          await scan();
+        }
+        redraw();
+      }
+
+      window.openidea.onMessage((text) => {
+        const message = JSON.parse(text);
+        if (message.type === "reset") {
+          icons = new Map();
+          void scan();
+          redraw();
+        }
+        // The same message goes to the panels of all editors.
+        if (message.path !== target?.path) return;
+        if (message.type === "marks") {
+          // What is known about lines does not hold once they have moved.
+          if (JSON.stringify(lenses) !== JSON.stringify(message.lenses)) known = new Map();
+          ({ marks, lenses } = message);
+        } else if (message.type === "icons") {
+          for (const [id, png] of Object.entries(message.icons)) icons.set(id, png);
+        }
+        redraw();
+      });
+      editor.onTarget((next) => void retarget(next));
+      editor.document.onChange(() => {
+        clearTimeout(scanTimer);
+        scanTimer = setTimeout(() => void scan(), 120);
+      });
+      editor.onViewport((next) => {
+        scrolled(next);
+        redraw();
+      });
+      editor.onLayout(async () => {
+        await readLayout();
+        redraw();
+      });
+      addEventListener("resize", redraw);
+      addEventListener("wheel", (event) => void editor.scrollBy(event.deltaY), { passive: true });
+      void editor.get().then(retarget);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,90 @@
+id = "deussixik.minecraft-zenscript"
+name = "ZenScript (CraftTweaker)"
+version = "0.9.0"
+description = "ZenScript for CraftTweaker on Minecraft 1.21.1, and the syntax of 1.12.2: highlighting, completion of items, tags, recipe types, events and methods exported from the game, type checks, read-only sources of classes, generated members and recipe functions."
+authors = ["DeusSixik"]
+license = "MIT"
+homepage = "https://github.com/DeusSixik/openidea-CraftTweaker-ZenScript"
+categories = ["languages", "frameworks"]
+icon = "icon.svg"
+change-notes = "0.9.0 — The analysis of scripts is shared with the new extension for VS Code. Usages and large scripts are processed faster.\n0.8.0 — The syntax of ZenScript for Minecraft 1.12.2: highlighting, the structure view, folding, completion of names and keywords, and errors. The version is taken from the export of CraftTweaker Probe 1.3.0 or from the scripts, and can be chosen in the settings.\n0.7.1 — Classes of the game are listed as inheritors in the gutter and in Show Usages in Scripts, not only those of the scripts.\n0.7.0 — Usages and inheritors in the sources of the game and of the standard library: icons in the gutter, Go to Declaration on a declaration, Go to Implementation, and Show Usages in Scripts.\n0.6.0 — Unused imports are faded. A quick fix removes one or all of them, and so does Optimize Imports.\n0.5.2 — The item chosen in the dialog is written into the script again, and the change can be undone.\n0.5.1 — Icons stand exactly at their lines. Fixed crashes while typing next to Cyrillic and other non-Latin text.\n0.5.0 — Icons of items and blocks beside the code, in hovers and in completion, and a window to choose an item. Warnings for Stack, and for methods of arrays that crash with numbers. Needs CraftTweaker Probe 1.1.0 for the icons.\n0.4.0 — Constructors with type arguments after `new`, types inside of `<>`, and `values.for` that becomes a loop. Errors for loops and arrays that crash, and for missing type arguments.\n0.3.0 — Find Usages, Rename and arrows between members and their implementations. Errors for missing types of results and parameters, code outside of methods, fields of interfaces, and values of fields that break constructors with super(...).\n0.2.0 — Types, casts, access and overrides are checked like in the CraftTweaker compiler. Implementations of interfaces, overrides and constructors are generated. Classes of the game and of the standard library open as read-only sources. Types after a colon are supported.\n0.1.0 — First release."
+engines.openidea = "^1.23"
+wasm = "dist/plugin.wasm"
+activation = ["on-language:zenscript"]
+
+[capabilities]
+# The exported game data and the other scripts of the project. The editor capabilities are for the icons beside the code
+# and for the chooser of items.
+optional = ["project.read", "editor.read", "editor.write"]
+
+[[contributes.languages]]
+path = "languages/zenscript.toml"
+
+[[contributes.providers]]
+kinds = ["completion", "definition", "code-actions", "hover", "diagnostics", "semantic-tokens", "inlay-hints", "signature-help", "document-highlights", "document-links", "line-markers", "type-definition", "implementation", "rename"]
+languages = ["zenscript"]
+
+# Find Usages, the number of usages and the arrows between members and their implementations.
+[[contributes.documentIndexers]]
+extensions = ["zs"]
+
+[[contributes.markerIcons]]
+id = "implemented"
+icon = "icons/implemented.svg"
+markers = ["implementations:"]
+tooltip = "Implementations"
+
+[[contributes.markerIcons]]
+id = "overriding"
+icon = "icons/overriding.svg"
+markers = ["member:"]
+tooltip = "Overridden member"
+
+# In the sources of the game, which the indexer does not see.
+[[contributes.markerIcons]]
+id = "usages"
+icon = "icons/usages.svg"
+
+[[contributes.commands]]
+id = "show-usages"
+title = "Show Usages in Scripts"
+category = "ZenScript"
+when = "editorLangId == zenscript"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "show-usages"
+when = "editorLangId == zenscript"
+
+[contributes.settings]
+schema = "settings.schema.json"
+
+[[contributes.fileIcons]]
+id = "zenscript"
+patterns = ["*.zs"]
+icon = "icons/zenscript.svg"
+
+[[contributes.editorPanels]]
+id = "icons"
+web = "web/icons/index.html"
+width = 110
+when = "editorLangId == zenscript"
+
+[[contributes.dialogs]]
+id = "picker"
+title = "Choose an Item"
+web = "web/picker/index.html"
+width = 640
+height = 480
+popup = true
+
+[[contributes.commands]]
+id = "choose-item"
+title = "Choose an Item…"
+category = "ZenScript"
+when = "editorLangId == zenscript"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "choose-item"
+when = "editorLangId == zenscript"

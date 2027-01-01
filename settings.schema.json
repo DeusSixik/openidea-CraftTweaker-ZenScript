@@ -1,0 +1,11 @@
+{
+  "properties": {
+    "version": {
+      "type": "string",
+      "title": "Version of ZenScript",
+      "description": "Syntax of the scripts. \"auto\" takes the version of the data exported by CraftTweaker Probe, and looks at the scripts if there is none. The change is applied with the next edit of a script.",
+      "enum": ["auto", "1.21.1", "1.12.2"],
+      "default": "auto"
+    }
+  }
+}
