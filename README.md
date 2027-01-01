@@ -36,6 +36,17 @@ unused imports, completion of keywords, preprocessors, bracket handlers, global 
 declaration, usages and rename. Items, methods of the game and events are not known, because no mod exports them from
 1.12.2, and types are not checked.
 
+## Capabilities
+
+All of them are optional, and can be refused in the settings of the plugin.
+
+- `project.read` — reads the scripts of the project and the export in `scripts/.probe`. Without it only the open script is
+  known.
+- `editor.read` — finds out which lines are visible, to draw the icons beside them, and where the caret is.
+- `editor.write` — writes the item chosen in the window into the script.
+
+The plugin does not use the network and does not start other programs.
+
 ## Features
 
 These are the features for 1.21.1.
