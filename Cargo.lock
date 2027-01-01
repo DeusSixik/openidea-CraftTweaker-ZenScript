@@ -342,7 +342,7 @@ dependencies = [
 [[package]]
 name = "zenscript-core"
 version = "0.9.1"
-source = "git+https://github.com/DeusSixik/vscode-CraftTweaker-ZenScript?tag=v0.9.1#06b0c18dc3115f56f6bfc221b48a4f244ee786db"
+source = "git+https://github.com/DeusSixik/vscode-CraftTweaker-ZenScript?tag=0.9.1#1f6f37cf84345b2419f8ddad79cb4a580d49b650"
 dependencies = [
  "base64",
  "openidea-plugin",
